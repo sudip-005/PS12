@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Generated data and outputs
+data/raw/
+data/processed/
+data/samples/*.nc
+data/samples/*.h5
+data/samples/*.hdf5
+outputs/
+
+# Local environment
+.env
+.env.*
