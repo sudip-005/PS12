@@ -41,3 +41,7 @@ Both CI installations used NumPy 2.5.5, netCDF4 1.7.5.1.post1, xarray 2026.9.0, 
 All 80 source-tree files in the local build snapshot matched the verified Git revision. Two local Windows builds produced the same wheel hash (`15dc3d64828f332a0c0afea0cf3fdbe9f5ff80b056ccec614f17afd863a161d1`). A separate Python 3.12.5 environment passed all 15 tests and the installed dashboard returned HTTP 200 for its home page and health endpoint. The CI digest above identifies the distributed wheel.
 
 Phase 2 remains open. Its acceptance evidence requires an approved real INSAT observation series.
+
+## Phase 2 progress — December 3, 2026
+
+The public catalogue query identified three consecutive INSAT-3DS L1B STD granules on June 19. The qualification CLI checks native HDF5 calibration, navigation, masks, timestamps and catalogue identity. Fixture regressions cover corrupted output and inconsistent inputs. Real-file qualification remains pending an approved download of the three originals. [Acquisition record](../validation/insat/catalogue-20260619.json) · [Operator instructions](insat-runs.md#qualify-original-observations)

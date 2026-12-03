@@ -75,13 +75,14 @@ def main(argv=None):
     quality.add_argument("--input", required=True, type=Path, help="Directory of original L1B STD HDF5 observations")
     quality.add_argument("--output", required=True, type=Path, help="JSON evidence file")
     quality.add_argument("--platform", choices=("3DS", "3DR"), default="3DS")
+    quality.add_argument("--catalogue", type=Path, help="Match original product names and nominal times to catalogue JSON")
     quality.add_argument("--source-reference", help="Optional public dataset identifier or acquisition reference")
     args = parser.parse_args(argv)
     if args.cmd == "qualify-insat":
         from satflow.qualification import qualify
         try:
             files = [p for p in paths_in(args.input) if p.suffix.lower() in {".h5", ".hdf5"}]
-            print(qualify(files, args.output, args.platform, args.source_reference))
+            print(qualify(files, args.output, args.platform, args.source_reference, args.catalogue))
         except (ValueError, OSError, KeyError, TypeError) as error:
             parser.exit(1, f"Qualification failed: {error}\n")
         return 0

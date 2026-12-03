@@ -66,3 +66,24 @@ def test_qualify_rejects_disagreement(series, tmp_path, monkeypatch, failure):
     with pytest.raises(SystemExit) as error:
         main(["qualify-insat", "--input", str(series), "--output", str(out)])
     assert error.value.code == 1 and not out.exists()
+
+def test_catalogue_binding(series, tmp_path):
+    paths = sorted(series.glob("*.h5"))
+    catalog = tmp_path / "catalogue.json"
+    output = tmp_path / "pass.json"
+    entries = [dict(identifier=p.name, granule_id=str(i+10), nominal_utc=f"2026-07-05T{clock}:00Z")
+               for i,(p,clock) in enumerate(zip(paths, ["00:00","00:30","01:00"]))]
+    def save():
+        catalog.write_text(json.dumps(dict(dataset_id="3SIMG_L1B_STD", entries=entries)))
+    save()
+    args = ["qualify-insat", "--input", str(series), "--catalogue", str(catalog), "--output", str(output)]
+    assert main(args) == 0
+    previous = output.read_bytes()
+    evidence = json.loads(previous)
+    assert [r["granule_id"] for r in evidence["scans"]] == ["10","11","12"]
+    assert evidence["catalogue"]["sha256"] == hashlib.sha256(catalog.read_bytes()).hexdigest()
+    entries[0]["identifier"] = "another product"
+    save()
+    with pytest.raises(SystemExit):
+        main(args)
+    assert output.read_bytes() == previous

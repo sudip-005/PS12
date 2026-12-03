@@ -8,18 +8,20 @@ The INSAT workflow has been exercised with native-format HDF5 fixtures and calib
 
 The qualification command is available in the development build. Phase 2 remains open until three consecutive approved INSAT-3DS L1B STD HDF5 files pass the source checks. The command and its failure paths have been tested with generated HDF5 fixtures.
 
+MOSDAC returned granules `17936304`, `17936406` and `17936540` for 00:00, 00:30 and 01:00 UTC on June 19, 2026. [Saved official records](validation/insat/catalogue-20260619.json) · [Public catalogue query run](https://github.com/sudip-005/PS12/actions/runs/47130328550)
+
 Install this branch from its repository root with `python -m pip install -e .`. An anonymous catalogue query can locate candidate granules. The pixel checks use the original HDF5 downloads.
 
 ```shell
 python scripts/find_insat_triplet.py --day 2026-06-19 --output catalogue.json
-satflow qualify-insat --input data/raw/insat --output outputs/insat-qualification.json
+satflow qualify-insat --input data/raw/insat --catalogue validation/insat/catalogue-20260619.json --output outputs/insat-qualification.json
 ```
 
 The report records original product names, SHA-256 hashes, UTC acquisition intervals, valid and missing pixel counts, sample raw counts, and maximum differences from source temperatures and coordinates. [Acquisition and qualification guide](docs/insat-runs.md#qualify-original-observations) · [MOSDAC download manual](https://mosdac.gov.in/downloadapi-manual)
 
 ## Install and run
 
-For the Phase 1 binary installation, download the `satflow-wheel` artifact from a successful **Verify SatFlow** run on the development branch and extract it. The artifact contains the wheel, its SHA-256 digest and the source revision. In a fresh Python 3.12 virtual environment, run:
+For the Phase 1 binary installation, download the `satflow-wheel` artifact from the [verified Phase 1 run](https://github.com/sudip-005/PS12/actions/runs/47072762305) and extract it. The artifact contains the wheel, its SHA-256 digest and the source revision. In a fresh Python 3.12 virtual environment, run:
 
 ```shell
 python -m pip install satflow_interp-0.3.0-py3-none-any.whl

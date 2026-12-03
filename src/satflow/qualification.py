@@ -1,5 +1,6 @@
 """Compare decoded INSAT L1B TIR1 observations against original HDF5 values."""
 from datetime import datetime, timezone
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -125,7 +126,30 @@ def audit_file(path, prefix):
                 max_absolute_difference=maximum, source_samples=samples)
 
 
-def qualify(paths, output, platform, source_reference=None):
+def match_catalogue(catalogue, records, prefix):
+    raw = catalogue.read_bytes()
+    manifest = json.loads(raw)
+    if manifest["dataset_id"] != prefix + "IMG_L1B_STD":
+        raise ValueError("Catalogue dataset differs from the requested platform")
+    entries = manifest["entries"]
+    by_name = {entry["identifier"].upper().removesuffix(".H5"): entry for entry in entries}
+    if len(by_name) != len(entries) or len(entries) != len(records):
+        raise ValueError("Expected one catalogue record for each source file")
+    ids = set()
+    for scan in records:
+        key = scan["original_product"].upper().removesuffix(".H5")
+        entry = by_name.get(key)
+        if entry is None or acquisition_time(entry["nominal_utc"]) != acquisition_time(scan["nominal_utc"]):
+            raise ValueError(f"Catalogue identity or nominal UTC mismatch for {scan['original_product']}")
+        granule_id = str(entry["granule_id"])
+        if not granule_id.isdigit() or granule_id in ids:
+            raise ValueError("Expected distinct numeric catalogue granule IDs")
+        ids.add(granule_id)
+        scan["granule_id"] = granule_id
+    return {"file": catalogue.name, "sha256": hashlib.sha256(raw).hexdigest(), "dataset_id": manifest["dataset_id"]}
+
+
+def qualify(paths, output, platform, source_reference=None, catalogue=None):
     paths = [local_path(p) for p in paths]
     if len(set(paths)) < 3 or len(set(paths)) != len(paths):
         raise ValueError("Supply at least three distinct original HDF5 observations")
@@ -143,6 +167,11 @@ def qualify(paths, output, platform, source_reference=None):
         intervals.append(gap)
     report = dict(schema_version=1, source_agreement="passed", platform=records[0]["platform"],
                   source_reference=source_reference, intervals_seconds=intervals, scans=records)
+    if catalogue is not None:
+        catalogue = local_path(catalogue)
+        if output == catalogue:
+            raise ValueError("The report must be separate from its catalogue input")
+        report["catalogue"] = match_catalogue(catalogue, records, {"3DS":"3S","3DR":"3R"}[platform])
     output.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=output.parent, delete=False) as stream:
         temp = Path(stream.name)
