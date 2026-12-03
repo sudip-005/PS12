@@ -10,6 +10,9 @@ from satflow.workflows import observations, paths_in, predictor, sequence, bench
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="satflow")
     sub = parser.add_subparsers(dest="cmd",required=True)
+    dashboard = sub.add_parser("dashboard",help="Launch the satellite interpolation dashboard")
+    dashboard.add_argument("--address",default="127.0.0.1")
+    dashboard.add_argument("--port",type=int,default=8501)
     pair = sub.add_parser("interpolate")
     for key in ("frame-a","frame-b","output"):
         pair.add_argument("--"+key,required=True)
@@ -26,9 +29,10 @@ def main(argv=None):
     seq.add_argument("--references",action="store_true")
     bench = sub.add_parser("benchmark")
     bench.add_argument("--motion-checkpoint")
+    bench.add_argument("--spatial-holdout",action="store_true",help="Verify disjoint geographic coverage against the released GOES model footprint")
     bench.add_argument('--same-day-holdout',action='store_true',help='Permit same-day scenes at least one hour outside training interval')
     for cmd in (pair,seq):
-        cmd.add_argument("--method",choices=["linear","flow","learned","motion"],default="flow")
+        cmd.add_argument("--method",choices=["linear","flow","learned","symmetric","motion"],default="flow")
     for cmd in (pair,seq,bench):
         cmd.add_argument("--checkpoint")
     for cmd in (bench,ev):
@@ -55,7 +59,45 @@ def main(argv=None):
     study.add_argument("--output",required=True)
     study.add_argument("--motion-checkpoint")
     study.add_argument("--same-day-holdout",action="store_true")
+    insat = sub.add_parser("insat", help="Produce an INSAT time series and withheld-observation report")
+    insat.add_argument("--input", required=True, help="Directory of consecutive TIR1 files")
+    insat.add_argument("--output", required=True, help="Parent directory for completed runs")
+    insat.add_argument("--parts", type=int, choices=(2,4), default=2)
+    insat.add_argument("--method", choices=("learned","symmetric","flow","linear","motion"), default="symmetric")
+    insat.add_argument("--checkpoint")
+    insat.add_argument("--roi", nargs=4, type=int, metavar=("ROW","COLUMN","HEIGHT","WIDTH"))
+    insat.add_argument("--registration-radius-km", type=float)
+    insat.add_argument("--product-only", action="store_true", help="Skip the separate withheld-observation benchmark")
+    verify = sub.add_parser("verify-insat", help="Verify an extracted INSAT run against its manifest")
+    verify.add_argument("--run", required=True, help="Directory containing manifest.json")
+    verify.add_argument("--input", help="Original observations for optional input checksum verification")
     args = parser.parse_args(argv)
+    if args.cmd == "verify-insat":
+        from satflow.insat import verify_insat
+        try:
+            summary = verify_insat(args.run, args.input)
+        except (ValueError, KeyError, TypeError, OSError) as error:
+            parser.exit(1, f"Verification failed: {error}\n")
+        print(json.dumps(summary, indent=2))
+        return 0
+    if args.cmd=="dashboard":
+        import subprocess
+        import sys
+        from importlib.metadata import distribution
+        app = Path(__file__).resolve().parents[2]/"dashboard"/"app.py"
+        if not app.is_file():
+            dist = distribution("satflow-interp")
+            app = next(dist.locate_file(f) for f in dist.files
+                       if f.as_posix().endswith("share/satflow/dashboard/app.py"))
+        return subprocess.call([sys.executable,"-m","streamlit","run",str(app),
+                                "--server.address",args.address,"--server.port",str(args.port),
+                                "--browser.gatherUsageStats=false"])
+    if args.cmd=="insat":
+        from satflow.insat import run_insat
+        print(run_insat(paths_in(args.input), args.output, parts=args.parts, method=args.method,
+                        checkpoint=args.checkpoint, roi=args.roi, radius_km=args.registration_radius_km,
+                        validate=not args.product_only))
+        return 0
     if args.cmd=="train-motion":
         from satflow.study import train_from_manifest
         train_from_manifest(args.manifest,args.output,args.epochs)
@@ -73,7 +115,7 @@ def main(argv=None):
                 raise ValueError("Invalid preferred_variables in sensor config")
         a,b = [open_satellite_frame(p,args.variable,candidates) for p in (args.frame_a,args.frame_b)]
         pair_time(a,b,args.t)
-        if args.method in ("motion","learned"):
+        if args.method in ("motion","learned","symmetric"):
             from satflow.study import require_kelvin
             require_kelvin(a)
         model = predictor(args.method,args.checkpoint)
@@ -104,7 +146,8 @@ def main(argv=None):
         if args.cmd=="sequence":
             sequence(frames,args.output,args.method,args.checkpoint,args.parts,args.minutes,args.references)
         elif args.cmd=="benchmark":
-            benchmark(frames,args.output,args.checkpoint,args.minutes,args.data_range,args.same_day_holdout,args.motion_checkpoint)
+            benchmark(frames,args.output,args.checkpoint,args.minutes,args.data_range,args.same_day_holdout,
+                      args.motion_checkpoint,args.spatial_holdout)
         else:
             from satflow.models.refinement import train as fit
             examples = ((a.array,g.array,b.array,t) for a,g,b,t in triplets(frames,args.minutes))

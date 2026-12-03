@@ -1,11 +1,13 @@
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 import h5py
 import numpy as np
 import xarray as xr
+from satflow import __version__
 
 
 @dataclass
@@ -20,6 +22,11 @@ class SatelliteFrame:
     @property
     def dims(self):
         return self.dataset[self.variable_name].dims
+
+    @property
+    def is_generated(self):
+        attrs = self.dataset.attrs
+        return "satflow_method" in attrs or str(attrs.get("satflow_interpolated", "")).lower() in {"true", "1"}
 
 
 def timestamp(value):
@@ -36,10 +43,20 @@ def timestamp(value):
     return result
 
 
-def insat_dataset(path):
+def spatial_slice(shape, roi):
+    if roi is None:
+        return slice(None), slice(None)
+    y, x, h, w = roi
+    if min(y, x) < 0 or min(h, w) < 2 or y+h > shape[-2] or x+w > shape[-1]:
+        raise ValueError("ROI must be a valid row, column, height and width on the thermal grid")
+    return slice(y, y+h), slice(x, x+w)
+
+
+def insat_dataset(path, roi=None):
     with h5py.File(path, "r") as h:
         image = h["IMG_TIR1"]
-        counts = np.asarray(image).squeeze()
+        region = spatial_slice(image.shape, roi)
+        counts = image[(Ellipsis, *region)].squeeze()
         lut_node = h["IMG_TIR1_TEMP"]
         lut = np.asarray(lut_node).squeeze()
         if counts.ndim != 2 or lut.ndim != 1 or counts.dtype.kind not in "iu":
@@ -52,13 +69,20 @@ def insat_dataset(path):
         for k in ("_FillValue", "FillValue", "missing_value"):
             if k in lut_node.attrs:
                 temp[temp == np.asarray(lut_node.attrs[k]).item()] = np.nan
+        units = np.asarray(lut_node.attrs.get("units", "K")).item()
+        if isinstance(units, bytes):
+            units = units.decode()
+        if str(units).strip().lower() not in {"k", "kelvin", "kelvins"}:
+            raise ValueError("Expected TIR1 temperature calibration in Kelvin")
+        temp *= float(np.asarray(lut_node.attrs.get("scale_factor", 1)).item())
+        temp += float(np.asarray(lut_node.attrs.get("add_offset", 0)).item())
         temp[temp <= 0] = np.nan
         ds = xr.Dataset({"brightness_temperature": (("y","x"), temp, {"units":"K"})})
         for key in ("Latitude", "Longitude", "Latitude_IR", "Longitude_IR"):
-            if key not in h or h[key].shape[-2:] != counts.shape:
+            if key not in h or h[key].shape[-2:] != image.shape[-2:]:
                 continue
             node = h[key]
-            raw = np.asarray(node).squeeze()
+            raw = node[(Ellipsis, *region)].squeeze()
             geo = raw.astype('float64')
             for k in ("_FillValue", "FillValue", "missing_value"):
                 if k in node.attrs:
@@ -66,6 +90,8 @@ def insat_dataset(path):
             coord = "latitude" if key.startswith("Lat") else "longitude"
             ds.coords[coord] = (("y","x"), geo * float(np.asarray(node.attrs.get("scale_factor",1)).item())
                                 + float(np.asarray(node.attrs.get("add_offset",0)).item()))
+            ds.coords[coord].attrs.update(units="degrees_north" if coord=="latitude" else "degrees_east",
+                                         standard_name=coord)
         def attr(k):
             val = np.asarray(h.attrs.get(k, "")).item()
             return val.decode().strip() if isinstance(val, bytes) else str(val).strip()
@@ -84,34 +110,69 @@ def insat_dataset(path):
                 ds.attrs["time_coverage_start"] = datetime.strptime("".join(m.groups()), "%d%b%Y%H%M").isoformat()
         if not {"latitude","longitude"} <= set(ds.coords):
             raise ValueError("Native INSAT product requires matching thermal-grid latitude and longitude")
+        start = attr("Acquisition_Start_Time")
+        if start:
+            try:
+                dt = datetime.strptime(start, "%d-%b-%YT%H:%M:%S")
+                ds.attrs["time_coverage_start"] = dt.isoformat()
+            except ValueError:
+                ds.attrs["time_coverage_start"] = str(timestamp(start))
+        lat, lon = ds.latitude.values, ds.longitude.values
+        navigated = np.isfinite(lat) & np.isfinite(lon) & (np.abs(lat)<=90) & (np.abs(lon)<=180)
+        if not navigated.any():
+            raise ValueError("No valid thermal-grid navigation; check latitude/longitude packing")
+        temp[~navigated] = np.nan
+        lat[~navigated] = lon[~navigated] = np.nan
         ds.attrs.update(platform_ID=attr("Satellite_Name") or path.name.split("IMG_")[0], channel="TIR1")
         return ds
 
 
-def open_satellite_frame(path, variable=None, candidates=None):
-    path = Path(path).resolve()
+def local_path(path):
+    path = Path(os.path.abspath(path))
+    if os.name == "nt" and len(str(path)) >= 248 and not str(path).startswith("\\\\?\\"):
+        name = str(path)
+        return Path("\\\\?\\UNC\\" + name[2:] if name.startswith("\\\\") else "\\\\?\\" + name)
+    return path.resolve()
+
+
+def open_satellite_frame(path, variable=None, candidates=None, roi=None):
+    path = local_path(path)
     ds = None
     if path.suffix.lower() in {".h5", ".hdf5"}:
         with h5py.File(path, "r") as h:
             native = "IMG_TIR1" in h and "IMG_TIR1_TEMP" in h
         if native:
-            ds = insat_dataset(path)
+            ds = insat_dataset(path, roi)
+            roi = None
             if variable == "IMG_TIR1":
                 variable = "brightness_temperature"
     if ds is None:
+        errors = []
         for engine in (None, "scipy", "h5netcdf"):
             try:
                 ds = xr.open_dataset(path, engine=engine)
                 break
             except (OSError, ValueError, ImportError) as exc:
-                last = exc
+                errors.append(f"{engine or 'default'}: {exc}")
         else:
-            raise OSError(f"Cannot open {path.name}: {last}") from last
+            # Some Windows netCDF-C builds cannot open long or non-ASCII paths.
+            # Python's file reader can supply the same bytes to the in-memory driver.
+            if os.name == "nt" and path.is_file():
+                from netCDF4 import Dataset
+                from xarray.backends import NetCDF4DataStore
+                handle = Dataset("observation.nc", memory=path.read_bytes())
+                try:
+                    ds = xr.open_dataset(NetCDF4DataStore(handle))
+                except Exception:
+                    handle.close()
+                    raise
+            else:
+                raise OSError(f"Cannot open {path.name}: {'; '.join(errors)}")
     with ds:
-        return read_dataset(ds, path, variable, candidates)
+        return read_dataset(ds, path, variable, candidates, roi)
 
 
-def read_dataset(ds, path, variable=None, candidates=None):
+def read_dataset(ds, path, variable=None, candidates=None, roi=None):
     names = candidates or ("brightness_temperature","CMI","Rad","IMG_TIR1","TIR1","data")
     name = variable or next((k for k in names if k in ds.data_vars), None)
     if name not in ds.data_vars:
@@ -119,6 +180,9 @@ def read_dataset(ds, path, variable=None, candidates=None):
     image = ds[name].squeeze(drop=True)
     if image.ndim != 2:
         raise ValueError("Select a file containing one 2D observation")
+    if roi is not None:
+        ds = ds.isel(dict(zip(image.dims, spatial_slice(image.shape, roi))))
+        image = ds[name].squeeze(drop=True)
     attrs = dict(image.attrs)
     arr = np.array(image.values, dtype="float32", copy=True)
     if name in ("Rad","CMI") and "band_id" in ds and int(ds.band_id.values.item()) != 13:
@@ -148,7 +212,8 @@ def read_dataset(ds, path, variable=None, candidates=None):
             grid.coords[key] = ds[key].load().reset_coords(drop=True)
     if attrs.get("grid_mapping") and attrs["grid_mapping"] not in grid:
         raise ValueError("Referenced grid mapping is missing")
-    for k in ("platform_ID","instrument_ID","scene_id","channel","satflow_method","training_domain","checkpoint_sha256"):
+    for k in ("platform_ID","instrument_ID","scene_id","channel","satflow_method","satflow_interpolated",
+              "training_domain","checkpoint_sha256","registration","registration_radius_km"):
         if k in ds.attrs:
             grid.attrs[k] = ds.attrs[k]
     if "band_id" in ds:
@@ -187,14 +252,20 @@ def pair_time(a,b,t):
 
 def save_interpolated_frame(output_path, array, template, other, method, midpoint_fraction, provenance=None):
     when = pair_time(template, other, midpoint_fraction)
-    output = Path(output_path).resolve()
-    if output in (template.path, other.path):
+    output = local_path(output_path)
+    if output in (template.path, other.path) or (output.exists() and any(
+            p.exists() and output.samefile(p) for p in (template.path, other.path))):
         raise ValueError("Output would overwrite an observation")
     ds = template.dataset.copy(deep=False)
     attrs = {k:v for k,v in template.attrs.items() if k in ("units","standard_name","long_name","grid_mapping")}
     ds[template.variable_name] = (template.dims, array.astype("float32"), attrs)
     ds.attrs.update(satflow_method=method, satflow_interpolated="true", midpoint_fraction=float(midpoint_fraction),
-                    satflow_version="0.2.0", source_a=template.path.name, source_b=other.path.name, **(provenance or {}))
+                    satflow_version=__version__, source_a=template.path.name, source_b=other.path.name, **(provenance or {}))
+    for label, frame in (("a",template),("b",other)):
+        if "registration" in frame.dataset.attrs:
+            ds.attrs[f"source_{label}_registration"] = frame.dataset.attrs["registration"]
+            if "registration_radius_km" in frame.dataset.attrs:
+                ds.attrs[f"source_{label}_registration_radius_km"] = frame.dataset.attrs["registration_radius_km"]
     if when is not None:
         ds = ds.assign_coords(time=when)
         ds.attrs["time_coverage_start"] = np.datetime_as_string(when, unit="ms")+"Z"

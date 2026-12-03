@@ -1,7 +1,7 @@
 import csv
 from pathlib import Path
 
-import matplotlib.pyplot as plt
+from matplotlib.figure import Figure
 import numpy as np
 from PIL import Image, ImageDraw
 
@@ -17,9 +17,10 @@ def predictor(method,checkpoint=None):
         if not path.is_file():
             raise ValueError("Motion correction requires a trained checkpoint from satflow train-motion")
         return MotionInterpolator(path)
-    if method == "learned":
+    if method in ("learned", "symmetric"):
         from satflow.models.refinement import LearnedInterpolator
-        return LearnedInterpolator(checkpoint or Path(__file__).with_name("models")/"goes19_blend.pt")
+        return LearnedInterpolator(checkpoint or Path(__file__).with_name("models")/"goes19_blend.pt",
+                                   symmetric=method=="symmetric")
     return {"linear":linear_interpolate, "flow":optical_flow_interpolate,
             "persistence":lambda a,b,t:a.copy()}[method]
 
@@ -73,12 +74,13 @@ def sequence(frames,folder,method,checkpoint,parts,minutes,with_reference=False)
         if abs((b.time-a.time)/np.timedelta64(1,"m")-minutes)>.5:
             raise ValueError("Unexpected endpoint interval")
     folder = Path(folder)
-    if method in ("learned","motion"):
+    if method in ("learned","symmetric","motion"):
         from satflow.study import require_kelvin
         require_kelvin(anchors[0])
     model = predictor(method,checkpoint)
     # Preview uses a single thermal scale across all panels and times.
-    samples = np.concatenate([f.array.ravel()[::max(1,f.array.size//10000)] for f in anchors])
+    # Copy the small sample so a long on-disk series can release each full scan.
+    samples = np.concatenate([f.array.ravel()[::max(1,f.array.size//10000)].copy() for f in anchors])
     finite = samples[np.isfinite(samples)]
     if not finite.size:
         raise ValueError("No valid endpoint pixels")
@@ -96,6 +98,7 @@ def sequence(frames,folder,method,checkpoint,parts,minutes,with_reference=False)
             strip.paste(pic,(x,22))
             x+=pic.width
         images.append(strip)
+    input_paths = {f.path for f in frames}
     for i,(a,b) in enumerate(zip(anchors,anchors[1:])):
         add(a.time,a.array,a.array,a.array if with_reference else None,"Observed")
         for j in range(1,parts):
@@ -108,7 +111,7 @@ def sequence(frames,folder,method,checkpoint,parts,minutes,with_reference=False)
             dt = pair_time(a,b,t)
             out = model(a.array,b.array,t)
             filename = np.datetime_as_string(dt,unit="ms").replace(":","")+".nc"
-            if (folder/filename).resolve() in {f.path for f in frames}:
+            if (folder/filename).resolve() in input_paths:
                 raise ValueError("Output collides with input sequence")
             save_interpolated_frame(folder/filename,out,a,b,method,t,getattr(model,"provenance",{}))
             add(dt,a.array,out,ref.array if ref else None,"Generated: "+method)
@@ -117,22 +120,40 @@ def sequence(frames,folder,method,checkpoint,parts,minutes,with_reference=False)
     images[0].save(folder/"comparison.gif",save_all=True,append_images=images[1:],duration=550,loop=0)
 
 
-def benchmark(frames,folder,checkpoint,minutes,data_range,same_day_holdout=False,motion_checkpoint=None):
+def benchmark(frames,folder,checkpoint,minutes,data_range,same_day_holdout=False,motion_checkpoint=None,
+              spatial_holdout=False):
     from satflow.study import require_kelvin
     from satflow.eval.diagnostics import save_diagnostic
     require_kelvin(frames[0])
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    models = {m:predictor(m,checkpoint) for m in ("persistence","linear","flow","learned")}
-    if motion_checkpoint or (Path(__file__).with_name("models")/"goes19_motion.pt").is_file():
+    models = {m:predictor(m,checkpoint) for m in ("persistence","linear","flow","learned","symmetric")}
+    if motion_checkpoint or (not spatial_holdout and (Path(__file__).with_name("models")/"goes19_motion.pt").is_file()):
         models["motion"] = predictor("motion",motion_checkpoint)
-    candidate = "motion" if "motion" in models else "learned"
+    candidate = "motion" if "motion" in models else "symmetric"
+    if spatial_holdout and same_day_holdout:
+        raise ValueError("Choose one holdout protocol per evaluation")
+    if spatial_holdout:
+        from satflow.eval.footprint import verify_spatial_holdout
+        for f in frames:
+            for neural in (m for m in models.values() if hasattr(m,"days")):
+                verify_spatial_holdout(f,neural)
+    # The packaged GOES checkpoints can be assessed on INSAT on any date.
+    # For other or mixed training domains, retain the date overlap checks.
+    platform = str(frames[0].dataset.attrs.get("platform_ID", "unspecified"))
+    def goes_to_insat(model):
+        return (platform.upper().replace("-", "") in {"INSAT3DS","INSAT3DR","3S","3R","3SIMG","3RIMG"}
+                and model.provenance["training_domain"] == "G19")
+
+    neural_models = [model for model in models.values() if hasattr(model, "days")]
     rows = []
     diagnostics = []
     for a,g,b,t in triplets(frames,minutes):
+        if any(frame.is_generated for frame in (a,g,b)):
+            raise ValueError("Benchmark inputs must be original observations")
         dates = {str(f.time.astype("datetime64[D]")) for f in (a,g,b)}
-        for neural in [model for model in models.values() if hasattr(model, "days")]:
-            if not dates & neural.days:
+        for neural in neural_models:
+            if spatial_holdout or goes_to_insat(neural) or not dates & neural.days:
                 continue
             times = neural.times
             gap = np.timedelta64(60,"m")
@@ -168,7 +189,8 @@ def benchmark(frames,folder,checkpoint,minutes,data_range,same_day_holdout=False
         writer = csv.DictWriter(f,fieldnames=list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)
-    fig,axes = plt.subplots(3,1,figsize=(9,8),layout="constrained")
+    fig = Figure(figsize=(9,8), layout="constrained")
+    axes = fig.subplots(3,1)
     for ax,k in zip(axes,("mae","ssim","gradient_magnitude_error")):
         for name in models:
             series = [r for r in rows if r["method"]==name]
@@ -177,7 +199,6 @@ def benchmark(frames,folder,checkpoint,minutes,data_range,same_day_holdout=False
     axes[0].legend()
     axes[-1].set_xlabel("Held-out observation time (UTC)")
     fig.savefig(folder/"scores.png")
-    plt.close(fig)
     from html import escape
     header = "<tr><th>Method</th><th>Mean MAE</th><th>Mean MSE</th><th>Mean SSIM</th></tr>"
     body = []
@@ -187,9 +208,15 @@ def benchmark(frames,folder,checkpoint,minutes,data_range,same_day_holdout=False
             values = [r[key] for r in rows if r["method"]==name and r[key] is not None]
             cells.append(f"{np.mean(values):.5g}" if values else "Unavailable")
         body.append("<tr><td>"+"</td><td>".join([name,*cells])+"</td></tr>")
+    if spatial_holdout:
+        split = "disjoint native-grid regions (dates may overlap)"
+    elif all(goes_to_insat(m) for m in neural_models):
+        split = "GOES-19 training and INSAT withheld observations"
+    else:
+        split = "same-day temporal block with one-hour embargo" if same_day_holdout else "disjoint training dates for same-platform models"
     (folder/"report.html").write_text(f"<meta charset=utf-8><title>SatFlow validation</title><h1>SatFlow validation</h1>"
         f"<p>Platform: {escape(str(frames[0].dataset.attrs.get('platform_ID','unspecified')))}. "
-        f"Split: {'same-day temporal block with one-hour embargo' if same_day_holdout else 'disjoint training dates'}. Held-out times: {len(rows)//len(models)}. Source units: {escape(str(rows[0]['units']))}. "
+        f"Split: {split}. Held-out times: {len(rows)//len(models)}. Source units: {escape(str(rows[0]['units']))}. "
         f"PSNR/SSIM range: {data_range}. Scores use jointly valid pixels. "
         f"Checkpoint domain: {escape(models['learned'].provenance['training_domain'])}.</p>"
         f"<table>{header}{''.join(body)}</table><img src='scores.png' alt='Scores over time'>"

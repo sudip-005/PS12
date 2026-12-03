@@ -37,7 +37,8 @@ def features(a,b,t):
 
 
 class LearnedInterpolator:
-    def __init__(self, checkpoint):
+    def __init__(self, checkpoint, symmetric=False):
+        self.symmetric = symmetric
         path = Path(checkpoint)
         package = torch.load(path,map_location="cpu",weights_only=True)
         if package["format"] != "satflow-blend-v1":
@@ -61,7 +62,12 @@ class LearnedInterpolator:
             for x in range(0,a.shape[1],256):
                 y0,x0 = max(y-3,0),max(x-3,0)
                 tile = inputs[:,y0:y+259,x0:x+259]
-                out = self.net(torch.from_numpy(tile[None]))[0,0].numpy()
+                tensor = torch.from_numpy(tile[None])
+                prediction = self.net(tensor)
+                if self.symmetric:
+                    reverse = torch.cat((tensor[:,1:2], tensor[:,:1], tensor[:,2:3], 1-tensor[:,3:4]), dim=1)
+                    prediction = .5 * (prediction + self.net(reverse))
+                out = prediction[0,0].numpy()
                 region = result[y:y+256,x:x+256]
                 region[:] = out[y-y0:y-y0+region.shape[0],x-x0:x-x0+region.shape[1]]*40+250
         result[~valid] = np.nan

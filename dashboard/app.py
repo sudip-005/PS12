@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import sys
 import io
+import json
 from zipfile import ZipFile
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -12,11 +13,15 @@ import plotly.graph_objects as go
 import streamlit as st
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+if (ROOT / "src").is_dir():
+    sys.path.insert(0, str(ROOT / "src"))
 
+import satflow
 from satflow.data.nc_io import open_satellite_frame, pair_time, check_grid, save_interpolated_frame
 from satflow.workflows import sequence, predictor, observations, paths_in, benchmark
 from satflow.demo import write_demo
+from satflow.insat import run_insat
+from satflow.study import require_kelvin
 
 from satflow.eval.metrics import compute_metrics
 
@@ -67,20 +72,23 @@ with st.sidebar:
     st.title("SatFlow")
     st.caption("ISRO PS12  /  Thermal imaging")
     st.subheader("Frame controls")
-    source = st.radio("Data source", ["Synthetic demo", "Upload observations", "Sequence playback"])
+    source = st.radio("Data source", ["INSAT series", "Upload observations", "Sequence playback", "Synthetic demo"])
     uploads = []
     if source == "Upload observations":
         for label in ["Frame A", "Frame B", "Ground truth midpoint (optional)"]:
             uploads.append(st.file_uploader(label, type=["nc", "h5", "hdf5"]))
-    methods = ["Optical flow", "Linear blend", "Learned blend"]
-    motion_path = os.environ.get("SATFLOW_MOTION_CHECKPOINT", str(SRC/"satflow/models/goes19_motion.pt"))
+    methods = ["Symmetric learned blend", "Learned blend", "Optical flow", "Linear blend"]
+    motion_path = os.environ.get("SATFLOW_MOTION_CHECKPOINT",
+                                 str(Path(satflow.__file__).parent/"models/goes19_motion.pt"))
     if Path(motion_path).is_file():
         methods.append("Motion correction")
     method = st.selectbox("Interpolation method", methods)
-    t = st.slider("Interpolation fraction", .05, .95, .5, .05,
-                  help="Frame A is at 0.00 and frame B is at 1.00.")
-    palette = st.selectbox("Intensity palette", ["Viridis", "Inferno", "Cividis", "Greys"])
-    st.caption("Maps share a 0–1 intensity scale derived from the input pair’s 1st and 99th percentiles.")
+    pair_view = source in {"Upload observations", "Synthetic demo"}
+    if pair_view:
+        t = st.slider("Interpolation fraction", .05, .95, .5, .05,
+                      help="Frame A is at 0.00 and frame B is at 1.00.")
+        palette = st.selectbox("Intensity palette", ["Viridis", "Inferno", "Cividis", "Greys"])
+        st.caption("Maps share the input pair's 1st to 99th percentile intensity scale.")
 
 st.markdown(f"""
 <section class="hero"><div class="orbit" aria-hidden="true"><i></i><b></b></div>
@@ -88,14 +96,91 @@ st.markdown(f"""
 <h1>Interpolation <span>studio</span></h1>
 <p>Reconstruct the interval between satellite frames and inspect the signal pixel by pixel.</p>
 <span class="badge">{source}</span><span class="badge">{method}</span>
-<span class="badge">t = {t:.2f}</span></section>""", unsafe_allow_html=True)
+</section>""", unsafe_allow_html=True)
 
-method_key = {"Optical flow":"flow", "Linear blend":"linear", "Learned blend":"learned","Motion correction":"motion"}[method]
+method_key = {"Optical flow":"flow", "Linear blend":"linear", "Learned blend":"learned",
+              "Symmetric learned blend":"symmetric","Motion correction":"motion"}[method]
 checkpoint = os.environ.get("SATFLOW_CHECKPOINT")
 selected_checkpoint = motion_path if method_key=="motion" else checkpoint
-model = predictor(method_key,selected_checkpoint)
-if method_key in ("learned","motion"):
+try:
+    model = predictor(method_key,selected_checkpoint)
+except (ValueError, OSError, KeyError, RuntimeError) as error:
+    st.error(f"Could not load the selected model. {error}")
+    st.stop()
+if method_key in ("learned","motion","symmetric"):
     st.caption("Checkpoint training data: " + model.provenance["training_domain"])
+
+if source == "INSAT series":
+    st.subheader("INSAT TIR1 time series")
+    local_dir = os.environ.get("SATFLOW_INSAT_DIR")
+    use_local = local_dir and st.radio("Observation source", ["Configured folder", "Upload files"],
+                                       horizontal=True) == "Configured folder"
+    local_paths, files = [], []
+    if use_local:
+        try:
+            local_paths = sorted(paths_in(local_dir))
+            st.caption(f"{len(local_paths)} observations in {Path(local_dir).name}")
+        except OSError as error:
+            st.error(f"Could not read the configured INSAT folder. {error}")
+            st.stop()
+    else:
+        files = st.file_uploader("Consecutive 30-minute TIR1 observations", type=["nc","h5","hdf5"],
+                                 accept_multiple_files=True, key="insat-files")
+    count = len(local_paths) + len(files)
+    st.caption("Supply two or more consecutive observations. For long full-disk series, use the CLI to write results directly to disk.")
+    minutes = st.radio("Output interval (minutes)",[15,7.5],horizontal=True)
+    validate = st.checkbox("Score withheld 30-minute observations", value=True, disabled=count < 3,
+                           help="Requires three scans. Reconstructs the middle observation from endpoints one hour apart.")
+    radius = None
+    if st.checkbox("Register different navigation grids"):
+        radius = st.number_input("Maximum nearest-neighbour distance (km)", min_value=.1,value=4.)
+    region = None
+    if st.checkbox("Process a crop"):
+        region = [col.number_input(label,min_value=minimum,value=default)
+                  for col,label,minimum,default in zip(st.columns(4),["Row","Column","Height","Width"],
+                                                      [0,0,2,2],[0,0,256,256])]
+    try:
+        inputs = ([(str(p), p.stat().st_size, p.stat().st_mtime_ns) for p in local_paths]
+                  if use_local else [(file.name, file.file_id) for file in files])
+    except OSError as error:
+        st.error(f"The observation folder changed. {error}")
+        st.stop()
+    selection = (inputs, minutes, method_key, selected_checkpoint, region, radius, validate)
+    if st.session_state.get("insat_selection") != selection:
+        st.session_state.pop("insat_result", None)
+    if st.button("Process INSAT series",disabled=count<2):
+        try:
+            with TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                paths = list(local_paths)
+                for index,file in enumerate(files):
+                    path = root/str(index)/Path(file.name).name
+                    path.parent.mkdir()
+                    path.write_bytes(file.getbuffer())
+                    paths.append(path)
+                with st.spinner("Processing thermal observations"):
+                    result = run_insat(paths,root/"runs",parts=2 if minutes==15 else 4,method=method_key,
+                                       checkpoint=selected_checkpoint,roi=region,radius_km=radius,validate=validate)
+                archive = io.BytesIO()
+                with ZipFile(archive,"w") as z:
+                    for artifact in sorted(result.rglob("*")):
+                        if artifact.is_file():
+                            z.write(artifact, artifact.relative_to(result))
+                st.session_state["insat_result"] = archive.getvalue()
+                st.session_state["insat_selection"] = selection
+        except (ValueError,OSError,KeyError,RuntimeError) as error:
+            st.error(str(error))
+    if "insat_result" in st.session_state:
+        package = st.session_state["insat_result"]
+        with ZipFile(io.BytesIO(package)) as run:
+            manifest = json.loads(run.read("manifest.json"))
+            st.success(f"{len(manifest['generated'])} generated frames at {minutes:g}-minute nominal cadence.")
+            st.image(run.read("sequence/comparison.gif"))
+            if manifest["withheld_reference_count"]:
+                st.caption("Withheld 30-minute observations reconstructed from 60-minute endpoints")
+                st.image(run.read("withheld/scores.png"))
+        st.download_button("Download INSAT run",package,"insat-run.zip",on_click="ignore")
+    st.stop()
 
 if source == "Sequence playback":
     playback_source = st.radio("Sequence source",["GOES-19 example","Synthetic demo","Upload files"])
@@ -135,7 +220,7 @@ if source == "Sequence playback":
                 with ZipFile(archive,"w") as zipfile:
                     for path in output.iterdir():
                         zipfile.write(path,path.name)
-                st.download_button("Download frames and results",archive.getvalue(),"satflow-results.zip")
+                st.download_button("Download frames and results",archive.getvalue(),"satflow-results.zip",on_click="ignore")
         except (ValueError,OSError,KeyError,RuntimeError) as exc:
             st.error(str(exc))
     st.stop()
@@ -152,6 +237,8 @@ else:
         loaded = [read_upload(file.getvalue(), file.name) for file in uploads if file]
         fa, fb = loaded[:2]
         when = pair_time(fa,fb,t)
+        if method_key in ("learned","motion","symmetric"):
+            require_kelvin(fa)
         if len(loaded)==3:
             ref = loaded[2]
             check_grid(fa,ref)
@@ -181,11 +268,15 @@ lo,hi = np.percentile(samples,[1,99])
 hi = max(hi,lo+1e-6)
 a,b,prediction = (np.clip((v-lo)/(hi-lo),0,1) for v in (a,b,raw_prediction))
 height, width = prediction.shape
+def mean_level(values):
+    finite = values[np.isfinite(values)]
+    return f"{finite.mean():.3f}" if finite.size else "Unavailable"
+
 st.subheader("Frame overview")
 for col, (label, value) in zip(st.columns(4), [
     ("Frame grid · W × H", f"{width} × {height}"),
-    ("Mean prediction", f"{prediction.mean():.3f}"),
-    ("Mean |B − A|", f"{np.abs(b-a).mean():.3f}"),
+    ("Mean prediction", mean_level(prediction)),
+    ("Mean |B - A|", mean_level(np.abs(b-a))),
     ("Input scale · raw", f"{lo:.2f} – {hi:.2f}")]):
     col.metric(label, value)
 st.caption(f"{variable}  ·  Maps show normalized intensity. Validation uses original values.")

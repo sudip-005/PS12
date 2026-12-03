@@ -44,6 +44,9 @@ def prepare(source, output):
                     dst.parent.mkdir(parents=True, exist_ok=True)
                     product.to_netcdf(dst, engine="scipy")
     (output/"study.json").write_text(json.dumps(groups, indent=2), encoding="utf-8")
+    # The released model used all three training crops and central validation.
+    release = [g for g in groups if g["split"] == "train" or g["name"] == "central"]
+    (output/"release.json").write_text(json.dumps(release, indent=2), encoding="utf-8")
 
 
 if __name__ == "__main__":

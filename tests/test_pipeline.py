@@ -83,7 +83,12 @@ def test_sequence_and_learned_report(tmp_path):
     with Image.open(out/"comparison.gif") as gif:
         assert gif.n_frames==7
     main(["benchmark","--input",str(inputs),"--output",str(out)])
-    assert len((out/"metrics.csv").read_text().splitlines()) in (13,16)
+    import csv
+    with (out/"metrics.csv").open() as stream:
+        scores = list(csv.DictReader(stream))
+    methods = {row["method"] for row in scores}
+    assert {"persistence","linear","flow","learned","symmetric"} <= methods
+    assert len(scores) == 3*len(methods)
     assert (out/"report.html").is_file() and (out/"scores.png").is_file()
     weight = tmp_path/"model.pt"
     main(["train","--input",str(inputs),"--output",str(weight),"--epochs","1"])

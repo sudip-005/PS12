@@ -1,6 +1,6 @@
 from pathlib import Path
 
-import matplotlib.pyplot as plt
+from matplotlib.figure import Figure
 import numpy as np
 
 
@@ -17,7 +17,8 @@ def save_diagnostic(path, reference, classical, candidate, time, method):
     view = np.s_[::stride, ::stride]
     lo, hi = np.nanpercentile(reference, [1,99])
     limit = max(.1, float(np.nanpercentile(np.abs(gain), 98)))
-    fig, axes = plt.subplots(1,4,figsize=(14,4),layout="constrained")
+    fig = Figure(figsize=(14,4), layout="constrained")
+    axes = fig.subplots(1,4)
     for ax,arr,title in zip(axes,(reference,classical,candidate,gain),
                             ("Observation","Classical flow",method,"Error reduction (K)")):
         if ax is axes[-1]:
@@ -29,4 +30,3 @@ def save_diagnostic(path, reference, classical, candidate, time, method):
         ax.set_axis_off()
     fig.suptitle(f"{time} UTC     Blue: lower error with neural interpolation    Red: higher error")
     fig.savefig(Path(path),dpi=105)
-    plt.close(fig)

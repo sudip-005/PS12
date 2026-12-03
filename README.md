@@ -1,93 +1,89 @@
 # SatFlow-Interp
 
-Reconstruct thermal infrared satellite frames with bidirectional optical flow and a small neural blend network. The repository includes trained weights, three real GOES-19 C13 crops, a synchronized comparison animation, and held-out scores. The INSAT TIR1 reader has been tested with a product-shaped HDF5 fixture. Verification on real MOSDAC observations is pending.
+SatFlow reconstructs thermal infrared satellite observations between scans. It accepts INSAT-3DS and INSAT-3DR TIR1 series, writes geolocated NetCDF brightness temperatures in Kelvin, and evaluates reconstructed frames against withheld observations. Two trained GOES-19 checkpoints, three real GOES-19 example crops, a command-line interface, and a Streamlit dashboard are included.
 
-## Run the real example
+The INSAT workflow has been exercised with native-format HDF5 fixtures and calibrated NetCDF. Accuracy on real INSAT observations is still unmeasured. The published accuracy figures below are from NOAA GOES-19.
 
-From the repository root, install Python 3.10 or later and run:
+## Install and run
 
-```powershell
+Use Python 3.10 or later in a virtual environment. From the repository root:
+
+```shell
 python -m pip install -e ".[test]"
 python -m pytest -q
-streamlit run dashboard/app.py
+satflow dashboard
 ```
 
-Choose **Sequence playback → GOES-19 example → Learned blend → Generate time-lapse**. The panels share a timestamp and intensity scale. The left panel holds the most recent endpoint, the center inserts the generated frame, and the right shows the actual observation. The ZIP includes the generated NetCDF, GIF, scores, plot, and HTML report. The pair view also provides interactive maps and a NetCDF download.
+Open the local address printed by Streamlit. Choose **INSAT series** for MOSDAC inputs or **Sequence playback → GOES-19 example → Generate time-lapse** for an offline run with a real withheld reference. The dashboard provides the generated NetCDF files, animation, and applicable scores in a ZIP. For full-disk files larger than the browser upload limit, use the CLI.
 
-Run the same example from a terminal:
+## Process INSAT observations
 
-```powershell
-satflow sequence --input examples/goes19 --output outputs/example --minutes 20 --references --method learned
-satflow benchmark --input examples/goes19 --output outputs/example-report --same-day-holdout
+The [INSAT run guide](docs/insat-runs.md) covers loading large files directly from disk in the dashboard, exporting a product without benchmarking, and verifying the downloaded NetCDF and report files.
+
+Use two or more consecutive, same-platform 30-minute TIR1 observations in a dedicated input directory. The supported MOSDAC standard full-disk product is identified as `3SIMG_L1B_STD` for INSAT-3DS. Native HDF5 files need `IMG_TIR1`, the `IMG_TIR1_TEMP` calibration lookup, and latitude/longitude on the thermal grid. Calibrated NetCDF needs Kelvin units, acquisition time, platform and TIR1 channel metadata, plus geographic coordinates or projected axes with a CF grid mapping. [MOSDAC product guide](https://mosdac.gov.in/docs/INSAT-3DS_Operational_Products_V1.pdf) · [MOSDAC download instructions](https://www.mosdac.gov.in/node/2033)
+
+```shell
+satflow insat --input data/raw/insat --output outputs/insat --parts 2
+satflow insat --input data/raw/insat --output outputs/insat --parts 4
 ```
 
-The three example files contain calibrated 256 × 256 crops. Their filenames identify the original NOAA scans. Each file records its source URL and crop offset.
+| Setting | Result |
+|---|---|
+| `--parts 2` | One generated frame between each pair, nominally at 15 minutes |
+| `--parts 4` | Three generated frames, nominally at 7½, 15 and 22½ minutes |
+| `--roi ROW COLUMN HEIGHT WIDTH` | Process a zero-based crop on the thermal grid |
+| `--registration-radius-km R` | Align differing geographic grids to the earliest scan by nearest neighbour. Destinations beyond R stay missing. Choose R for the navigation uncertainty and pixel spacing of the product. |
+| `--method symmetric` | Default. Average the learned blend in both endpoint orders. Additional choices are `motion`, `learned`, `flow` and `linear`. |
 
-## Real validation
+Each successful command prints a new run directory. Open `index.html` to inspect the animation and any validation report. `sequence/` contains the intermediate frames. `manifest.json` records UTC times, input and output SHA-256 hashes, model identity, registration, and valid-pixel fractions. A failed run leaves earlier runs intact.
 
-On June 19, 2026, 33 successive GOES-19 ABI L1b C13 scans were split in time order. The first 13 supplied six training triplets. Seven intervening scans were excluded. The final 13 supplied six midpoint predictions for evaluation. All used the same fixed crop at row 1900, column 2300. This measures one region over one day. Independent-day and cross-storm evaluation remain open.
+With three or more inputs, `withheld/` scores every other interior scan by reconstructing it from its two neighbours. This measures **60-minute inputs → observed 30-minute targets**. The 15- and 7½-minute products require observations at those times to measure their accuracy directly.
 
-| Method | Mean MAE (K) | Mean MSE (K²) | Mean PSNR (dB) | Mean SSIM |
+## GOES-19 validation
+
+The central test block contains 13 successive 256 × 256 GOES-19 ABI C13 crops from June 19, 2026. Six observed midpoints were withheld from 20-minute endpoint pairs. A one-hour embargo separates all model development times from the test block. Values below are means across frames, with methods evaluated on common valid pixels.
+
+| Method | MAE (K) | MSE (K²) | PSNR (dB) | SSIM |
 |---|---:|---:|---:|---:|
 | Persistence | 4.630 | 52.987 | 26.87 | 0.730 |
 | Linear | 3.009 | 24.207 | 30.26 | 0.812 |
-| Classical flow | 1.555 | **6.029** | **36.33** | 0.946 |
-| Learned blend | **1.523** | 6.262 | 36.17 | **0.947** |
+| Classical optical flow | 1.555 | 6.029 | 36.33 | 0.9460 |
+| Learned blend | 1.523 | 6.262 | 36.17 | 0.9470 |
+| Symmetric blend | **1.518** | 6.001 | 36.35 | **0.9475** |
+| Motion correction | 1.525 | **5.911** | **36.42** | 0.9472 |
 
-The report averages per-frame scores. MSE and MAE use brightness temperature in physical units. PSNR and SSIM use a fixed 160 K span. The CSV also records model coverage, Sobel gradient error, intersection over union of clouds at or below 235 K, and their centroid displacement in pixels. Methods share a common valid-pixel mask for scoring. An undefined metric is blank in CSV and null in JSON, including infinite PSNR at zero MSE.
+The blend checkpoint also has verified geographic holdouts. On four northwest and four equatorial midpoints, symmetric MAE was 0.484 K and 0.693 K. Northwest MSE increased from 2.131 to 2.135 K² relative to the one-direction blend. Those regions were used to train the separate motion model, so the spatial-holdout reports cover the blend model and baselines. These measurements cover one date. [Central per-frame scores](validation/motion-goes19/metrics.csv) · [Northwest scores](validation/spatial-goes19/northwest/metrics.csv) · [Equatorial scores](validation/spatial-goes19/equatorial/metrics.csv) · [Observed and generated sequence](validation/goes19/comparison.gif)
 
-[Validation report](validation/goes19/report.html) · [Metric plot](validation/goes19/scores.png) · [Observed and generated sequence](validation/goes19/comparison.gif) · [Per-frame results](validation/goes19/metrics.csv) · [Source manifest](validation/goes19/sources.csv)
+Reports include valid-pixel coverage, gradient error, 95th-percentile absolute error, and 235 K cold-cloud overlap and centroid displacement. PSNR and SSIM use a fixed 160 K span. Undefined values appear as blank CSV cells or JSON nulls.
 
-## Data and training
+## Run the examples and reproduce the measurements
 
-GOES L1b radiance uses the file's four Planck coefficients to convert to Kelvin. DQF values other than zero are excluded. L2 CMI is also supported. A common display stretch is used only for visualization. Processing checks band, units, grid, navigation, and acquisition times where present. Legacy undated pairs can be interpolated in pair mode. Sequences and benchmarks require dated scans.
-
-To reproduce the reported model, collect the files in the source manifest into a folder and run:
-
-```powershell
-python scripts/prepare_goes.py --source data/raw/goes19 --output data/processed/june19 --roi 1900 2300 256 256
-satflow train --input data/processed/june19/train --output outputs/goes19.pt --epochs 12
-satflow benchmark --input data/processed/june19/test --output outputs/validation --checkpoint outputs/goes19.pt --same-day-holdout
-```
-
-For a new independent-day validation, the public L2 downloader retrieves one hour of C13 observations. The ROI arguments are zero-based row, column, height, and width.
-
-```powershell
+```shell
+satflow sequence --input examples/goes19 --output outputs/example --minutes 20 --references --method symmetric
+satflow benchmark --input examples/goes19 --output outputs/example-report --same-day-holdout
 satflow fetch-goes --day 2025-05-30 --hour 0 --roi 1900 2300 256 256 --output data/raw/independent-day
 satflow benchmark --input data/raw/independent-day --output outputs/independent-day
 ```
 
-Training uses inverse-mapped Farnebäck fields to align both observations. A three-layer CNN learns a bounded per-pixel blend from the aligned temperatures, their difference, and the requested time fraction. The default checkpoint was trained on GOES-19. Use `--checkpoint` in the CLI or set `SATFLOW_CHECKPOINT` for the dashboard to evaluate another trained model. The optional `scripts/train_demo.py` reproduces the procedural checkpoint.
+The first two commands use the bundled observations. The last two retrieve an independent UTC hour from NOAA's public GOES-19 archive and score the complete triplets. Each downloaded crop records its source URL. GOES L1b radiances are converted with the file's Planck coefficients. Nonzero DQF pixels are excluded.
 
-## INSAT-3DS / 3DR
+For training, place the original 33 scans listed in the [source manifest](validation/goes19/sources.csv) in `data/raw/goes19`. The blend uses six central training triplets. The motion model uses 12 training triplets across three regions and selects an epoch using one later central-region triplet. The release checkpoint selected epoch 7 of 8. The final central test block is shared by both experiments.
 
-Place consecutive 30-minute MOSDAC TIR1 observations from the same grid in one directory. Native count products require an IMG_TIR1_TEMP lookup table and matching thermal-grid latitude and longitude. Calibrated NetCDF with Kelvin units and an acquisition timestamp is also supported. The native reader handles the tested schema; additional product variants may need an adapter. Misaligned input grids require registration before inference.
-
-```powershell
-satflow sequence --input data/raw/insat --output outputs/insat15 --minutes 30 --parts 2 --method learned
-satflow sequence --input data/raw/insat --output outputs/insat7p5 --minutes 30 --parts 4 --method learned
+```shell
+python scripts/prepare_goes.py --source data/raw/goes19 --output data/processed/june19 --roi 1900 2300 256 256
+satflow train --input data/processed/june19/train --output outputs/goes19.pt --epochs 12
+python scripts/prepare_study.py --source data/raw/goes19 --output data/processed/study
+satflow train-motion --manifest data/processed/study/release.json --output outputs/motion.pt --epochs 8
+satflow evaluate-study --manifest data/processed/study/release.json --output outputs/study --motion-checkpoint outputs/motion.pt --same-day-holdout
 ```
 
-Each generated NetCDF records its derived UTC time, endpoints, interpolation method, and checkpoint identity for learned outputs. The animation combines generated frames and observations. Ground-truth playback and comparison require real withheld references. Use short sequences or calibrated crops when memory is limited.
+For custom event studies, use a JSON list with `name`, `split`, `folder`, and `minutes` per sequence. Paths resolve relative to the manifest. The evaluation writes per-frame results, event means, and a worst-event summary. Independent-date evaluation is the default. Spatial holdout for the released blend uses `satflow benchmark --spatial-holdout` and checks the native-grid bounds against its training footprint.
 
-## Single frames
+## Single frames and custom checkpoints
 
-```powershell
-satflow interpolate --frame-a A.nc --frame-b B.nc --output outputs/mid.nc --method learned --t 0.5
+```shell
+satflow interpolate --frame-a A.nc --frame-b B.nc --output outputs/mid.nc --method symmetric --t 0.5
 satflow evaluate --prediction outputs/mid.nc --target reference.nc --json-output outputs/score.json
 ```
 
-Use `--variable` or `--config configs/goes_ch13.yaml` on the interpolate command to control variable selection. Evaluation requires matching acquisition times when timestamps are available. For slightly irregular scan intervals, sequence reference mode uses the actual midpoint observation time. For a repeatable offline procedural dataset, run `satflow demo --output outputs/synthetic`.
-
-## Motion correction and event studies
-
-The released GOES-19 blend checkpoint supports inference immediately. The optional motion model learns bounded 2D offsets for both aligned inputs, then blends their corrected samples. Its trainer uses a robust thermal loss, a gradient loss, and oversampling of difficult patches. Validation MAE selects the epoch. Its checkpoint and measured performance are pending.
-
-Run `python scripts/prepare_study.py --source RAW --output data/processed/study` on the original June 19 scans to produce a manifest with distinct train, validation, and test time blocks and multiple geographic crops. For additional days or storms, supply an equivalent JSON list with name, split, folder, and minutes for each sequence. Folders resolve relative to the manifest.
-
-```powershell
-satflow train-motion --manifest data/processed/study/study.json --output outputs/motion.pt --epochs 8
-satflow evaluate-study --manifest data/processed/study/study.json --output outputs/study --motion-checkpoint outputs/motion.pt --same-day-holdout
-```
-
-Use `--same-day-holdout` for embargoed same-day comparisons. Independent-date evaluation is the default. Set SATFLOW_MOTION_CHECKPOINT to the trained file to enable dashboard motion correction. Per-frame error maps show the absolute-error reduction relative to classical flow. The study CSVs report 95th-percentile absolute errors, per-event scores, coverage, win counts, and the worst event per method.
+Use `--variable` or `--config configs/goes_ch13.yaml` on interpolation for variable selection. Dated predictions and references must match in time and grid. The CLI accepts `--checkpoint` for the selected learned method. The dashboard reads `SATFLOW_CHECKPOINT` for learned/symmetric blend weights and `SATFLOW_MOTION_CHECKPOINT` for motion weights. `satflow demo --output outputs/synthetic` produces a procedural sequence for offline testing.
