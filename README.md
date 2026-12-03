@@ -15,13 +15,15 @@ The INSAT workflow takes consecutive 30-minute TIR1 scans and generates a 15-min
 | Phase | Status | What closes the phase |
 |---|---|---|
 | 1. Reproducible installation | **Done** | The same wheel passed clean-install, CLI, and dashboard checks on Windows and Linux. The build records the source revision, wheel hash, and dependency versions. |
-| 2. Verify real INSAT inputs | **Pending data** | Check calibration, timestamps, navigation, and missing pixels against at least three consecutive approved INSAT-3DS TIR1 scans. Qualify INSAT-3DR separately. |
+| 2. Verify real INSAT inputs | **In progress** | Three official INSAT-3DS granules identified. The qualification CLI is implemented and fixture-tested. Pixel-level verification awaits the original HDF5 files. Qualify INSAT-3DR separately. |
 | 3. Verify generated products | **In progress** | Fixture checks cover both output cadences. Repeat on real scans and verify every exported frame’s time, grid, units, mask, and source observations. |
 | 4. Validate model accuracy | **In progress** | GOES-19 results cover one date. Compare methods on independent dates and real INSAT events. Direct accuracy claims at 15 or 7½ minutes require observations at those times. |
 | 5. Measure workstation performance | **Pending** | Record full-disk runtime, peak memory, and disk use on named hardware. Verify recovery after interruption and low disk space. |
 | 6. Release and handover | **Pending** | Tag the accepted revision, publish weights and operating instructions, and have a second operator reproduce the reference run. |
 
-The next milestone is Phase 2. It requires an approved series of at least three consecutive INSAT-3DS TIR1 observations, spaced 30 minutes apart. [Full release plan and acceptance evidence](https://github.com/sudip-005/PS12/blob/satflow-project-updates/docs/release-plan.md)
+**Phase 2 acquisition target:** MOSDAC's public catalogue lists `3SIMG_L1B_STD` scans for June 19, 2026 at 00:00, 00:30 and 01:00 UTC. Their granule IDs are `17936304`, `17936406` and `17936540`, respectively. The original HDF5 downloads require an approved MOSDAC account. With those files, `satflow qualify-insat` on the development branch checks source temperatures, geolocation, missing-data masks and acquisition times, then records evidence and SHA-256 hashes. Real-file qualification and INSAT interpolation accuracy remain open. [Official catalogue result saved in the project](https://github.com/sudip-005/PS12/blob/02bbaada21cd08722e47ef1569d10f8540afd92f/validation/insat/catalogue-20260619.json) · [Qualification instructions](https://github.com/sudip-005/PS12/blob/02bbaada21cd08722e47ef1569d10f8540afd92f/docs/insat-runs.md#qualify-original-observations) · [MOSDAC download manual](https://mosdac.gov.in/downloadapi-manual)
+
+ [Full release plan and acceptance evidence](https://github.com/sudip-005/PS12/blob/satflow-project-updates/docs/release-plan.md)
 
 ## Prototype available on main
 
