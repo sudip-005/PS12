@@ -1,0 +1,87 @@
+name: Verify SatFlow
+on:
+  push:
+    branches: [main, satflow-project-updates]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  OMP_NUM_THREADS: "2"
+  MKL_NUM_THREADS: "2"
+  SOURCE_DATE_EPOCH: "1704067200"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build release wheel
+        run: python -m pip wheel --no-deps -w dist .
+      - name: Identify build
+        run: |
+          sha256sum dist/*.whl > dist/SHA256SUMS
+          git rev-parse HEAD > dist/revision.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: satflow-wheel
+          path: dist/
+  installed:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: satflow-wheel
+          path: dist
+      - name: Verify and install the candidate in a fresh environment
+        run: |
+          sha256sum --check dist/SHA256SUMS
+          test "$(cat dist/revision.txt)" = "$(git rev-parse HEAD)"
+          python -m venv .venv
+          if [[ "$RUNNER_OS" = Windows ]]; then scripts=.venv/Scripts; else scripts=.venv/bin; fi
+          "$scripts/python" -c "import os, sys; print(os.path.dirname(sys.executable))" >> "$GITHUB_PATH"
+          "$scripts/python" -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          "$scripts/python" -m pip install dist/*.whl pytest
+          "$scripts/python" -m pip check
+          "$scripts/python" -m pip freeze --all > dist/installed.txt
+      - name: Test scientific pipeline and installed entry points
+        run: |
+          python -m pytest -q -W "error:numpy.ndarray size changed" --junitxml=dist/tests.xml
+          python -I scripts/verify_install.py --output dist/installed.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: verification-${{ matrix.os }}
+          path: |
+            dist/*.txt
+            dist/*.json
+            dist/*.xml
+            dist/SHA256SUMS
+      - name: Score an independent GOES-19 observation date
+        if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch'
+        run: |
+          satflow fetch-goes --day 2025-05-30 --hour 0 --roi 1900 2300 256 256 --output data/raw/independent-day
+          satflow benchmark --input data/raw/independent-day --output outputs/independent-day
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch'
+        with:
+          name: independent-day-validation
+          path: outputs/independent-day

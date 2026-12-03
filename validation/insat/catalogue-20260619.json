@@ -1,0 +1,23 @@
+{
+  "dataset_id": "3SIMG_L1B_STD",
+  "search_url": "https://mosdac.gov.in/apios/datasets.json?datasetId=3SIMG_L1B_STD&startTime=2026-06-19&endTime=2026-06-20&count=100&startIndex=1",
+  "retrieved_utc": "2026-12-03T14:45:30.654081+00:00",
+  "evidence": "catalogue metadata only",
+  "entries": [
+    {
+      "identifier": "3SIMG_19JUN2026_0000_L1B_STD_V01R00.h5",
+      "granule_id": "17936304",
+      "nominal_utc": "2026-06-19T00:00:00+00:00"
+    },
+    {
+      "identifier": "3SIMG_19JUN2026_0030_L1B_STD_V01R00.h5",
+      "granule_id": "17936406",
+      "nominal_utc": "2026-06-19T00:30:00+00:00"
+    },
+    {
+      "identifier": "3SIMG_19JUN2026_0100_L1B_STD_V01R00.h5",
+      "granule_id": "17936540",
+      "nominal_utc": "2026-06-19T01:00:00+00:00"
+    }
+  ]
+}

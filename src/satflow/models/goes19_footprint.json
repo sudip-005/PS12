@@ -1,0 +1,26 @@
+{
+  "platform": "G19",
+  "channel": "13",
+  "projection": {
+    "grid_mapping_name": "geostationary",
+    "perspective_point_height": 35786023.0,
+    "semi_major_axis": 6378137.0,
+    "semi_minor_axis": 6356752.31414,
+    "inverse_flattening": 298.2572221,
+    "latitude_of_projection_origin": 0.0,
+    "longitude_of_projection_origin": -75.0,
+    "sweep_angle_axis": "x"
+  },
+  "bounds": {
+    "x": [
+      -0.023071996867656708,
+      -0.008735992014408112
+    ],
+    "y": [
+      0.031135987490415573,
+      0.045471999794244766
+    ]
+  },
+  "checkpoint_sha256": "44ae84d644d54c14b66acc5cfef4caf9566b6a6d4d53e1ddeacb449c8742763e",
+  "scan_count": 13
+}

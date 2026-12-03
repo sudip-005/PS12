@@ -1,11 +1,6 @@
 name: goes_abi_channel_13
-description: GOES ABI Channel 13 thermal infrared configuration
+description: GOES ABI Channel 13 thermal infrared variable selection
 preferred_variables:
-  - Rad
-  - CMI
   - brightness_temperature
-channel_wavelength_um: 10.3
-normalization:
-  lower_percentile: 1
-  upper_percentile: 99
-
+  - CMI
+  - Rad

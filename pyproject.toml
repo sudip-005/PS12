@@ -1,16 +1,34 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools==80.9.0", "wheel==0.46.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "satflow-interp"
-version = "0.1.0"
-description = "Optical-flow frame interpolation for geostationary thermal IR satellite imagery"
+version = "0.4.0"
+description = "Thermal satellite frame interpolation and evaluation"
+readme = "README.md"
 requires-python = ">=3.10"
+dependencies = ["numpy>=1.24", "xarray>=2024.1", "scipy>=1.10", "netCDF4>=1.6",
+    "h5py>=3.10", "h5netcdf>=1.3", "opencv-python>=4.8", "scikit-image>=0.22",
+    "matplotlib>=3.8", "pillow>=10", "torch>=2.2", "pyyaml>=6.0",
+    "streamlit>=1.51", "plotly>=5.18"]
 
-[tool.setuptools]
-package-dir = {"" = "src"}
+[project.optional-dependencies]
+test = ["pytest>=8.0"]
+
+[project.scripts]
+satflow = "satflow.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+"satflow.models" = ["*_blend.pt","goes19_motion.pt","goes19_footprint.json"]
+
+[tool.setuptools.data-files]
+"share/satflow/dashboard" = ["dashboard/app.py", "dashboard/theme.html"]
+"share/satflow/examples/goes19" = ["examples/goes19/*.nc"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

@@ -1,0 +1,20 @@
+name: Check MOSDAC catalogue
+on:
+  workflow_dispatch:
+  push:
+    branches: [satflow-project-updates]
+    paths: ["scripts/find_insat_triplet.py", ".github/workflows/mosdac-catalogue.yml"]
+permissions:
+  contents: read
+jobs:
+  catalogue:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - name: Look up three consecutive official INSAT-3DS catalogue records
+        run: python3 scripts/find_insat_triplet.py --day 2026-06-19 --output catalogue.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mosdac-catalogue-triplet
+          path: catalogue.json
