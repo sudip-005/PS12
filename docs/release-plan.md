@@ -26,3 +26,18 @@ Engineering owns phases 1, 3 and 5. The data-access owner supplies the approved 
 ## Resuming after an interruption
 
 At each milestone, record the commit, exact command, input manifest, result location, failures and next unchecked item in the development branch. A phase closes when its evidence is available from the candidate revision. The immediate checkpoint is a clean wheel installation and a passing test suite for the reconciled branch. The external dependency is an approved INSAT observation series.
+
+## Phase 1 acceptance — December 3, 2026
+
+Verified source revision [f33ea17](https://github.com/sudip-005/PS12/commit/f33ea17322f4bfe967d94922a5431fd6484bc2d4). The CI build produced `satflow_interp-0.3.0-py3-none-any.whl` with SHA-256 `4ebab6952c8e68ade5849da10ec6041f268bed3ba385d4905760f917f1c2d5ed`. Both runners installed that exact wheel into a fresh virtual environment, passed `pip check`, generated a dated 256 × 256 NetCDF and a three-frame GIF with the packaged motion checkpoint, and exercised the packaged dashboard through its GOES example download control. [Build and test run](https://github.com/sudip-005/PS12/actions/runs/47072762305) · [Wheel archive](https://github.com/sudip-005/PS12/actions/runs/47072762305/artifacts/15701594894)
+
+| Platform | Python | Pipeline tests | Installation evidence |
+|---|---|---:|---|
+| Windows x64 | 3.12.10 | 15 passed | [Versions, model and data hashes, JUnit results](https://github.com/sudip-005/PS12/actions/runs/47072762305/artifacts/15701434380) |
+| Linux x64 | 3.12.16 | 15 passed | [Versions, model and data hashes, JUnit results](https://github.com/sudip-005/PS12/actions/runs/47072762305/artifacts/15702197396) |
+
+Both CI installations used NumPy 2.5.5, netCDF4 1.7.5.1.post1, xarray 2026.9.0, PyTorch 2.15.0+cpu and Streamlit 1.68.0. The suite treats the previously observed NumPy array-size ABI warning as an error. A dedicated test round-trips NetCDF through a Unicode directory.
+
+All 80 source-tree files in the local build snapshot matched the verified Git revision. Two local Windows builds produced the same wheel hash (`15dc3d64828f332a0c0afea0cf3fdbe9f5ff80b056ccec614f17afd863a161d1`). A separate Python 3.12.5 environment passed all 15 tests and the installed dashboard returned HTTP 200 for its home page and health endpoint. The CI digest above identifies the distributed wheel.
+
+Phase 2 remains open. Its acceptance evidence requires an approved real INSAT observation series.
