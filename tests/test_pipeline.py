@@ -75,6 +75,21 @@ def test_native_insat_fixture(tmp_path):
     assert {"latitude","longitude"} <= set(frame.dataset.coords)
 
 
+def test_netcdf_product_in_unicode_folder(tmp_path):
+    folder = tmp_path / "観測"
+    folder.mkdir()
+    data = np.arange(256, dtype="float32").reshape(16, 16) + 210
+    a, b, output = [folder / name for name in ("a.nc", "b.nc", "mid.nc")]
+    sample(a, 0, data)
+    sample(b, 30, data + 2)
+    main(["interpolate", "--frame-a", str(a), "--frame-b", str(b),
+          "--output", str(output), "--method", "linear"])
+    assert h5py.is_hdf5(output)
+    product = open_satellite_frame(output)
+    assert product.time == np.datetime64("2025-05-01T00:15")
+    np.testing.assert_array_equal(product.array, data + 1)
+
+
 def test_sequence_and_learned_report(tmp_path):
     inputs,out = tmp_path/"in",tmp_path/"out"
     main(["demo","--output",str(inputs)])

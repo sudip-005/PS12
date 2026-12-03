@@ -6,6 +6,16 @@ The INSAT workflow has been exercised with native-format HDF5 fixtures and calib
 
 ## Install and run
 
+For the tested binary installation, download the `satflow-wheel` artifact from a successful **Verify SatFlow** run on the development branch and extract it. The artifact contains the wheel, its SHA-256 digest and the source revision. In a fresh Python 3.12 virtual environment, run:
+
+```shell
+python -m pip install satflow_interp-0.3.0-py3-none-any.whl
+python -m pip check
+satflow dashboard
+```
+
+Run these commands from the extracted wheel directory. The dashboard includes the GOES-19 example. The verification artifacts for Windows and Linux record dependency versions, packaged data and model hashes, and test results for the same wheel. [Verification runs](https://github.com/sudip-005/PS12/actions/workflows/verify.yml?query=branch%3Asatflow-project-updates)
+
 Use Python 3.10 or later in a virtual environment. From the repository root:
 
 ```shell

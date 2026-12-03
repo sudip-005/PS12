@@ -148,7 +148,12 @@ def open_satellite_frame(path, variable=None, candidates=None, roi=None):
                 variable = "brightness_temperature"
     if ds is None:
         errors = []
-        for engine in (None, "scipy", "h5netcdf"):
+        engines = (None, "scipy", "h5netcdf")
+        if os.name == "nt":
+            # Keep the same Unicode-capable backend for uploads and cached scans.
+            first = "h5netcdf" if h5py.is_hdf5(path) else "scipy"
+            engines = (first, "netcdf4")
+        for engine in engines:
             try:
                 ds = xr.open_dataset(path, engine=engine)
                 break
@@ -275,7 +280,8 @@ def save_interpolated_frame(output_path, array, template, other, method, midpoin
         tmp = Path(handle.name)
     try:
         try:
-            ds.to_netcdf(tmp)
+            engine = "h5netcdf" if os.name == "nt" else None
+            ds.to_netcdf(tmp, engine=engine)
         except OSError:
             ds.to_netcdf(tmp,engine="scipy")
         tmp.replace(output)

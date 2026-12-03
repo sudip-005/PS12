@@ -64,7 +64,7 @@ jobs:
           "$scripts/python" -m pip freeze --all > dist/installed.txt
       - name: Test scientific pipeline and installed entry points
         run: |
-          python -m pytest -q --junitxml=dist/tests.xml
+          python -m pytest -q -W "error:numpy.ndarray size changed" --junitxml=dist/tests.xml
           python -I scripts/verify_install.py --output dist/installed.json
       - uses: actions/upload-artifact@v4
         if: always()
