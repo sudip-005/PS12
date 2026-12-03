@@ -46,3 +46,13 @@ satflow verify-insat --run outputs/extracted-run --input data/raw/insat
 ```
 
 Verification checks the NetCDF inventory, file hashes, generated timestamps, method, platform, thermal units and checkpoint identity against the manifest. New runs also include checksums for playback and report files. A discrepancy produces a nonzero exit code and identifies the failed check.
+
+## Qualify original observations
+
+Select **INSAT-3DS → Imager → 3SIMG_L1B_STD** in MOSDAC. Three adjacent nominal slots on one platform are sufficient. The public catalogue accepts anonymous searches. The official download client requires an approved account. Supply credentials to MOSDAC locally. Record the granule IDs or order reference privately and keep original HDF5 files in a dedicated input directory. [MOSDAC client manual](https://mosdac.gov.in/downloadapi-manual)
+
+Run `satflow qualify-insat --input data/raw/insat --output outputs/qualification.json` from an installation of this development branch. An optional `--source-reference` is copied verbatim into the local report. Use `--platform 3DR` in a separate run when qualifying INSAT-3DR.
+
+For each original file the audit decodes the count-to-temperature lookup and packed navigation independently of the production reader and compares all thermal-grid pixels. Missing-data masks must agree. Maximum numerical differences are 0.0001 K and 0.000001 degree. The original product name may come from the HDF5 header if the local file has been renamed. The audit expects a declared platform and acquisition start, starts within 90 seconds of the nominal names, 30-minute nominal steps, and actual gaps within 30 seconds of 30 minutes. These are SatFlow acceptance tolerances. A failure identifies the file or check, returns a nonzero exit code and leaves an existing output report intact.
+
+A passing report establishes agreement with the supplied file values. To close Phase 2, retain the matching official acquisition record as provenance and review the evidence for that instrument. The acquisition check and the interpolation accuracy study answer separate questions.
